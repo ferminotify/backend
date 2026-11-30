@@ -25,6 +25,13 @@ if (!NOTIFICATION_API_KEY) {
   log.warn('Missing NOTIFICATION_API_KEY. /notify and /notify/broadcast will reject all requests.');
 }
 
+// High urgency: Android delays normal-urgency pushes while the phone sleeps.
+// Timeout below the notifier's 10s request timeout. TTL stays the 4-week default (no event lost offline).
+const SEND_OPTIONS = { urgency: "high", timeout: 7000 };
+
+// 404/410 = subscription gone, 403 = sent with another VAPID key
+const isGone = (status) => status === 404 || status === 410 || status === 403;
+
 // Middleware: only the notifier service (holding NOTIFICATION_API_KEY) may send arbitrary pushes
 function requireNotificationKey(req, res, next) {
   const authHeader = req.headers['authorization'] || '';
@@ -37,9 +44,6 @@ function requireNotificationKey(req, res, next) {
   next();
 }
 
-// In-memory subscription store (replace with persistent DB later)
-const subscriptions = new Map(); // key: endpoint -> subscription
-
 // Helper: build notification payload
 function buildPayload(title, body, url) {
   return JSON.stringify({
@@ -49,15 +53,34 @@ function buildPayload(title, body, url) {
   });
 }
 
-// Helper: remove subscription from DB and memory
+const toSub = (row) => ({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } });
+
+const sendPush = (sub, payload) => webpush.sendNotification(sub, payload, SEND_OPTIONS);
+
+const isNonEmptyString = (v) => typeof v === "string" && v.length > 0;
+
 async function removeSubscription(endpoint, reason = '') {
   try {
     await pool.query(`DELETE FROM push WHERE endpoint = $1`, [endpoint]);
+    log.info('Removed subscription', { endpoint, reason });
   } catch (dbErr) {
-    console.error('[push] DB error removing subscription:', endpoint, dbErr);
+    log.error('DB error removing subscription', { endpoint, error: dbErr.stack || dbErr });
   }
-  if (subscriptions.delete(endpoint)) {
-    console.log('[push] Removed subscription from memory:', endpoint, reason);
+}
+
+// Runs fn(client) inside a transaction
+async function inTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
 }
 
@@ -67,10 +90,16 @@ router.get("/public-key", (_req, res) => {
 });
 
 // GET /health → minimal diagnostics
-router.get("/health", (_req, res) => {
+router.get("/health", async (_req, res) => {
+  let subscriptions = null;
+  try {
+    subscriptions = (await pool.query('SELECT count(*)::int AS c FROM push')).rows[0].c;
+  } catch (err) {
+    log.warn('Could not count subscriptions', { message: err.message });
+  }
   res.json({
     ok: true,
-    subscriptions: subscriptions.size,
+    subscriptions,
     hasKeys: Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY),
   });
 });
@@ -79,7 +108,7 @@ router.get("/health", (_req, res) => {
 /*
 CREATE TABLE push (
   id SERIAL PRIMARY KEY,
-  
+
   -- Utente che possiede il dispositivo
   sub_id INTEGER NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE,
 
@@ -104,49 +133,75 @@ CREATE TABLE push (
 );
 
 */
-// Request body expected: { endpoint: string, keys: { p256dh: string, auth: string } }
-// We upsert on (endpoint) so re-subscribe updates keys/user association without duplicates.
+// Body: { endpoint, keys: { p256dh, auth }, device_id, device_info }
+// A browser holds one subscription: its row is (user, device_id); a renewed endpoint updates it in place,
+// keeping delivery mode, custom name and push_sent history (keyed by device_id).
 router.post("/subscribe", authenticateToken, async (req, res) => {
   const { endpoint, keys, device_id, device_info } = req.body || {};
   const userId = req.user.id;
   const p256dh = keys?.p256dh;
   const auth = keys?.auth;
-  if (!endpoint || !p256dh || !auth) {
+  if (![endpoint, p256dh, auth, device_id].every(isNonEmptyString)) {
     return res.status(400).json({ ok: false, error: "Invalid subscription payload" });
   }
 
-  // Maintain in-memory map for fast broadcast if desired (optional)
-  const updated = subscriptions.has(endpoint);
-  subscriptions.set(endpoint, { endpoint, keys: { p256dh, auth } });
-  log.info(`${updated ? 'Updated' : 'Stored'} subscription in memory`, { endpoint });
+  try {
+    await inTransaction(async (client) => {
+      // Same endpoint or same browser under another identity (other account, lost device_id): stale rows
+      await client.query(
+        `DELETE FROM push
+         WHERE (endpoint = $1 OR device_id = $2)
+           AND NOT (sub_id = $3 AND device_id = $2)`,
+        [endpoint, device_id, userId]
+      );
+      await client.query(
+        `INSERT INTO push (sub_id, endpoint, p256dh, auth, device_id, device_info)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (sub_id, device_id)
+         DO UPDATE SET endpoint = EXCLUDED.endpoint, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`,
+        [userId, endpoint, p256dh, auth, device_id, isNonEmptyString(device_info) ? device_info : "Dispositivo"]
+      );
+    });
+    log.info('Stored subscription for user', { userId, device_id });
+  } catch (err) {
+    log.error('DB upsert failed for user', { userId, error: err.stack || err });
+    return res.status(500).json({ ok: false, error: "Errore interno. Riprova più tardi." });
+  }
+
+  res.status(201).json({ ok: true });
+});
+
+// POST /resubscribe → the service worker reports a subscription the browser renewed with the site closed.
+// No login there: the old endpoint plus its auth secret (known only to that browser and us) identify the row.
+router.post("/resubscribe", async (req, res) => {
+  const { old_endpoint, old_auth, endpoint, keys } = req.body || {};
+  if (![old_endpoint, old_auth, endpoint, keys?.p256dh, keys?.auth].every(isNonEmptyString)) {
+    return res.status(400).json({ ok: false, error: "Invalid payload" });
+  }
 
   try {
-        const upd = await pool.query(
-          `INSERT INTO push (sub_id, endpoint, p256dh, auth, device_id, device_info)
-          VALUES ($1, $2, $3, $4, $5, $6)
-          ON CONFLICT (endpoint)
-          DO UPDATE SET 
-              sub_id = EXCLUDED.sub_id,
-              p256dh = EXCLUDED.p256dh,
-              auth = EXCLUDED.auth,
-              device_id = EXCLUDED.device_id,
-              device_info = EXCLUDED.device_info
-          WHERE push.sub_id != EXCLUDED.sub_id
-            OR push.p256dh != EXCLUDED.p256dh
-            OR push.auth != EXCLUDED.auth
-            OR push.device_id != EXCLUDED.device_id
-            OR push.device_info != EXCLUDED.device_info`,
-          [userId, endpoint, p256dh, auth, device_id, device_info]
-        );
-
-        log.info('Stored subscription in DB for user', { userId, endpoint });
-      } catch (err) {
-        log.error('DB upsert failed for user', { userId, error: err.stack || err });
-        return res.status(500).json({ ok: false, error: "Errore interno. Riprova più tardi." });
-      }
-
-      res.status(201).json({ ok: true, updated });
+    const updated = await inTransaction(async (client) => {
+      const cur = await client.query(
+        `SELECT id FROM push WHERE endpoint = $1 AND auth = $2 FOR UPDATE`,
+        [old_endpoint, old_auth]
+      );
+      if (cur.rowCount === 0) return false;
+      const id = cur.rows[0].id;
+      await client.query(`DELETE FROM push WHERE endpoint = $1 AND id <> $2`, [endpoint, id]);
+      await client.query(
+        `UPDATE push SET endpoint = $1, p256dh = $2, auth = $3 WHERE id = $4`,
+        [endpoint, keys.p256dh, keys.auth, id]
+      );
+      return true;
     });
+    if (!updated) return res.status(404).json({ ok: false, error: "Subscription not found" });
+    log.info('Subscription renewed by service worker', { old_endpoint, endpoint });
+    return res.json({ ok: true });
+  } catch (err) {
+    log.error('DB error during resubscribe', { error: err.stack || err });
+    return res.status(500).json({ ok: false, error: "Errore interno. Riprova più tardi." });
+  }
+});
 
 router.post("/notify", requireNotificationKey, async (req, res) => {
   const { title, body, url, endpoint } = req.body || {};
@@ -156,37 +211,27 @@ router.post("/notify", requireNotificationKey, async (req, res) => {
 
   if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) return res.status(503).json({ ok: false, error: "VAPID keys not configured" });
 
-  const payload = buildPayload(title, body, url);
-
-  let sub = subscriptions.get(endpoint);
-  if (!sub) {
-    // no sub in memory, try DB
-    try {
-      const result = await pool.query(`SELECT endpoint, p256dh, auth FROM push WHERE endpoint = $1`, [endpoint]);
-      if (result.rowCount === 0) {
-        return res.status(404).json({ ok: false, error: "Subscription not found" });
-      }
-      const row = result.rows[0];
-      sub = { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } };
-      // cache in memory for future
-      subscriptions.set(endpoint, sub);
-      log.info('Loaded subscription from DB into memory', { endpoint });
-    } catch (err) {
-      log.error('DB error fetching subscription for notify', { error: err.stack || err });
-      return res.status(500).json({ ok: false, error: "No subscription found / DB error occurred." });
+  let sub;
+  try {
+    const result = await pool.query(`SELECT endpoint, p256dh, auth FROM push WHERE endpoint = $1`, [endpoint]);
+    if (result.rowCount === 0) {
+      return res.status(404).json({ ok: false, error: "Subscription not found" });
     }
+    sub = toSub(result.rows[0]);
+  } catch (err) {
+    log.error('DB error fetching subscription for notify', { error: err.stack || err });
+    return res.status(500).json({ ok: false, error: "No subscription found / DB error occurred." });
   }
 
   try {
-    await webpush.sendNotification(sub, payload);
+    await sendPush(sub, buildPayload(title, body, url));
     log.info('Sent push notification', { endpoint });
     return res.json({ ok: true });
   } catch (err) {
     const status = err?.statusCode;
     log.error('Send notification failed', { status, error: err.stack || err, endpoint });
 
-    // If subscription is gone or keys mismatch, remove from DB and memory so future sends don't fail
-    if (status === 404 || status === 410 || status === 403) {
+    if (isGone(status)) {
       await removeSubscription(endpoint, status === 403 ? 'key mismatch' : 'stale');
       return res.status(410).json({ ok: false, error: "Subscription removed (stale or key mismatch)." });
     }
@@ -201,46 +246,35 @@ router.post("/notify/broadcast", requireNotificationKey, async (req, res) => {
   const { title, body, url } = req.body || {};
   const payload = buildPayload(title, body, url);
 
-  let sent = 0;
-  let removed = 0; // deleted due to 404/410/403 (stale or key mismatch)
-
+  let rows;
   try {
-    const subs = await pool.query(`SELECT endpoint, p256dh, auth FROM push`);
-
-    for (const row of subs.rows) {
-      const sub = { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } };
-      try {
-        await webpush.sendNotification(sub, payload);
-        sent += 1;
-      } catch (err) {
-        const status = err?.statusCode;
-        // 404/410 = subscription gone. 403 = VAPID auth mismatch.
-        if (status === 404 || status === 410 || status === 403) {
-              // remove stale subscription (DB + memory)
-              await removeSubscription(sub.endpoint, status === 403 ? 'key mismatch' : 'stale');
-          removed += 1;
-          continue; // continue loop – do NOT abort broadcast
-        }
-
-            log.error('Send failed (non-removable error)', { status, endpoint: sub.endpoint, error: err.stack || err });
-        return res.status(500).json({ ok: false, error: "Errore interno durante l'invio delle notifiche." });
-      }
-    }
+    rows = (await pool.query(`SELECT endpoint, p256dh, auth FROM push`)).rows;
   } catch (err) {
-        log.error('Error sending notifications', { error: err.stack || err });
+    log.error('Error loading subscriptions for broadcast', { error: err.stack || err });
     return res.status(500).json({ ok: false, error: "Errore interno durante l'invio delle notifiche." });
   }
 
-  // total = count currently in DB after removals, not in-memory map size
-  let total = sent + removed; // fallback
-  try {
-    const countRes = await pool.query('SELECT count(*)::int AS c FROM push');
-    total = countRes.rows[0]?.c ?? total;
-  } catch (countErr) {
-    log.warn('Could not fetch total count after notify', { message: countErr.message });
+  let sent = 0;
+  let removed = 0;
+  let failed = 0;
+  // One device failing must not stop the others
+  for (const row of rows) {
+    try {
+      await sendPush(toSub(row), payload);
+      sent += 1;
+    } catch (err) {
+      const status = err?.statusCode;
+      if (isGone(status)) {
+        await removeSubscription(row.endpoint, status === 403 ? 'key mismatch' : 'stale');
+        removed += 1;
+      } else {
+        log.error('Broadcast send failed', { status, endpoint: row.endpoint, error: err.stack || err });
+        failed += 1;
+      }
+    }
   }
 
-  res.json({ ok: true, sent, removed, total });
+  res.json({ ok: failed === 0, sent, removed, failed, total: rows.length - removed });
 });
 
 router.post("/unsubscribe", authenticateToken, async (req, res) => {
@@ -248,12 +282,6 @@ router.post("/unsubscribe", authenticateToken, async (req, res) => {
   const userId = req.user.id;
   if (!endpoint) {
     return res.status(400).json({ ok: false, error: "Invalid unsubscribe payload" });
-  }
-
-  // Remove from in-memory map
-  const existed = subscriptions.delete(endpoint);
-  if (existed) {
-    log.info('Removed subscription from memory', { endpoint });
   }
 
   try {
@@ -305,7 +333,8 @@ router.get("/devices", authenticateToken, async (req, res) => {
     const result = await pool.query(
       `SELECT device_id, device_info, created_at, send_push_with_notifications
        FROM push
-       WHERE sub_id = $1`,
+       WHERE sub_id = $1
+       ORDER BY created_at`,
       [userId]
     );
 
@@ -317,7 +346,7 @@ router.get("/devices", authenticateToken, async (req, res) => {
 });
 
 /* DELETE USER PUSH DEVICE */
-// TODO forse non funziona senza unsubscribe lato client?
+// Server row only: that browser keeps a local subscription nobody sends to.
 router.delete("/devices/:device_id", authenticateToken, async (req, res) => {
   const userId = req.user.id;
   const deviceId = req.params.device_id;
@@ -360,8 +389,7 @@ router.post("/devices/:device_id/test", authenticateToken, async (req, res) => {
       [userId, deviceId]
     );
     if (result.rowCount === 0) return res.status(404).json({ ok: false, error: "Dispositivo non trovato." });
-    const row = result.rows[0];
-    sub = { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } };
+    sub = toSub(result.rows[0]);
   } catch (err) {
     log.error('DB error fetching device for test push', { userId, error: err.stack || err });
     return res.status(500).json({ ok: false, error: "Errore interno. Riprova più tardi." });
@@ -376,13 +404,13 @@ router.post("/devices/:device_id/test", authenticateToken, async (req, res) => {
   );
 
   try {
-    await webpush.sendNotification(sub, payload);
+    await sendPush(sub, payload);
     log.info('Sent test push notification', { userId, deviceId });
     return res.json({ ok: true });
   } catch (err) {
     const status = err?.statusCode;
     log.error('Test push failed', { status, userId, deviceId, error: err.stack || err });
-    if (status === 404 || status === 410 || status === 403) {
+    if (isGone(status)) {
       await removeSubscription(sub.endpoint, status === 403 ? 'key mismatch' : 'stale');
       return res.status(410).json({ ok: false, removed: true, error: "Iscrizione push non più valida: dispositivo rimosso. Riattiva le notifiche push." });
     }
