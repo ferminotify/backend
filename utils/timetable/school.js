@@ -217,7 +217,8 @@ export async function findEntity(type, ref, { authed = false, session } = {}) {
 export async function getTable(type, id, { authed = false, session } = {}) {
   if (authed && !session) return { table: cachedOnly(tableCache, `a:${type}:${id}`), stale: true };
   const { value, stale } = await tableCache.get(`${authed ? 'a' : 'p'}:${type}:${id}`, async () => {
-    log.info('Fetching timetable', { type, id, authed });
+    const name = (indexCache.peek('authed') || indexCache.peek('public'))?.[type]?.find((e) => e.id === String(id))?.name;
+    log.info('Fetching timetable', { type, id, name, authed });
     return parseTable(await fetchPage(`?${type}=${encodeURIComponent(id)}`, { authed, session }), { type, withTeachers: authed });
   });
   return { table: value, stale };
