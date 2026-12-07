@@ -86,6 +86,10 @@
     timer = setTimeout(() => { form.dataset.live = '1'; form.requestSubmit(); }, 300);
   });
 
+  const nav = document.querySelector('.top nav');
+  const current = nav?.querySelector('[aria-current]');
+  if (current && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = current.offsetLeft - nav.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
+
   // Back and forward: the whole page content for that URL.
   window.addEventListener('popstate', () => {
     const main = document.querySelector('[data-region="main"]');

@@ -19,7 +19,8 @@
   <% } %>
   </tr></thead>
   <tbody>
-  <% for (const r of rows) { %><%- include(row, { r }) %><% } %>
+  <% const labels = cols.map((c) => (c.bare ? '' : ` data-label="${c.label.replace(/"/g, '&quot;')}"`)); %>
+  <% for (const r of rows) { let i = 0; %><%- include(row, { r }).replace(/<td\b/g, (td) => td + (labels[i++] || '')) %><% } %>
   </tbody>
 </table></div>
 <div class="pager">

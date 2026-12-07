@@ -12,10 +12,10 @@ const CON = [['', 'Tutti'], ['si', 'Sì'], ['no', 'No']];
 // Cells: views/pages/push/row.ejs, same order.
 const COLS = [
   { label: 'Registrato', key: 'registrato', sort: 'p.created_at', initial: 'desc', desc1: true, text: (r) => csvDate(r.created_at) },
-  { label: 'Utente', key: 'utente', sort: 'lower(s.email)', text: (r) => r.email },
-  { label: 'Dispositivo', key: 'dispositivo', sort: 'lower(p.device_info)', text: (r) => r.device_info },
+  { label: 'Utente', key: 'utente', bare: true, sort: 'lower(s.email)', text: (r) => r.email },
+  { label: 'Dispositivo', key: 'dispositivo', bare: true, sort: 'lower(p.device_info)', text: (r) => r.device_info },
   { label: 'Con le notifiche', key: 'con', sort: 'p.send_push_with_notifications', text: (r) => (r.send_push_with_notifications ? 'Sì' : 'No') },
-  { label: 'ID utente', key: 'id', sort: 'p.sub_id', num: true, text: (r) => r.sub_id },
+  { label: 'ID utente', key: 'id', bare: true, sort: 'p.sub_id', num: true, text: (r) => r.sub_id },
 ];
 
 function list(req) {

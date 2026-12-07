@@ -161,15 +161,33 @@ footer{max-width:1120px;margin:0 auto;padding:20px 24px 28px;color:var(--muted);
   .top{padding:0 16px;column-gap:16px}
   .banner{padding:9px 16px}main{padding:22px 16px 4px}footer{padding:16px}
   .brand{padding:12px 0 2px}
-  .top nav{margin:0 -16px;padding:0 6px}
+  .top nav{margin:0 -16px;padding:0 34px 0 6px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
   .overview{grid-template-columns:minmax(0,1fr)}
   .card{padding:16px 16px 12px}
   .chart{grid-template-rows:170px auto}
-  /* Lists with a long text column (log messages): the text gets its own full-width line under the other cells. */
-  .list table:has(td.wrap) thead{display:none}
-  .list table:has(td.wrap) tbody tr{display:flex;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--grid)}
-  .list table:has(td.wrap) td{border-bottom:0}
-  .list table:has(td.wrap) td.wrap{flex-basis:100%;min-width:0;max-width:none;padding-top:0}
+  .filters label{flex:1 1 130px}.filters .grow{flex-basis:100%}
+  .filters select{width:100%}
+  .list{overflow:visible;border:0;border-radius:0}
+  .list table,.list tbody{display:block}
+  .list thead{display:block;overflow-x:auto;scrollbar-width:none;margin-bottom:8px}
+  .list thead tr{display:flex;gap:6px}
+  .list thead th{display:none;position:static;padding:0;border:0;background:none}
+  .list thead th[aria-sort]{display:block}
+  .list th a.sort,.list th.num a.sort{flex-direction:row;padding:5px 11px;border-radius:999px;background:var(--surface-2);font-size:12.5px}
+  .list th a.sort i{opacity:.35}
+  .list th a.sort.asc,.list th a.sort.desc{background:var(--accent-soft)}
+  .list tbody tr{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 18px;padding:11px 12px;border:1px solid var(--border);border-bottom-width:0}
+  .list tbody tr:first-child{border-radius:8px 8px 0 0}
+  .list tbody tr:last-child{border-bottom-width:1px;border-radius:0 0 8px 8px}
+  .list tbody tr:only-child{border-radius:8px}
+  .list tbody tr:hover td{background:none}
+  .list td,.list td.num,.list tbody tr:last-child td{padding:0;border:0;text-align:left}
+  .list td[data-label]{flex:1 1 calc(50% - 18px);min-width:0}
+  .list td[data-label]::before{content:attr(data-label);display:block;font-size:11.5px;font-weight:500;color:var(--muted)}
+  .list td.num:not([data-label]){color:var(--muted)}.list td.num:not([data-label])::before{content:"#"}
+  .list td:has(>a.user){flex-basis:100%;order:-1}.list td:has(>a.user)+td:not([data-label]){order:-1}
+  .list td.wrap{flex-basis:100%;min-width:0;max-width:none}
+  .grid2 .list td.wrap{min-width:0}
   .big{font-size:38px}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .stats dd{font-size:22px}

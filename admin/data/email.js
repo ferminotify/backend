@@ -44,12 +44,12 @@ function list(req, { W, giorni, tipo }) {
       from: `FROM subscribers s WHERE s.email_inactive_at IS NOT NULL${q ? ' AND s.email ILIKE $1' : ''}`,
       order: 's.email_inactive_at DESC', params,
     }, cols: [
-      { label: 'Email', key: 'email', sort: 'lower(s.email)', text: (r) => r.email },
-      { label: 'Stato', key: 'stato', sort: 'stato', text: (r) => r.stato },
+      { label: 'Email', key: 'email', bare: true, sort: 'lower(s.email)', text: (r) => r.email },
+      { label: 'Stato', key: 'stato', bare: true, sort: 'stato', text: (r) => r.stato },
       { label: 'Raggiungibile su', key: 'altro', sort: 'altro', text: (r) => r.altro },
       { label: 'Dal', key: 'dal', sort: 's.email_inactive_at', initial: 'desc', desc1: true, text: (r) => csvDate(r.dal) },
-      { label: 'Motivo', key: 'motivo', sort: 's.email_inactive_reason', text: (r) => r.motivo || '' },
-      { label: 'ID', key: 'id', sort: 's.id', num: true, text: (r) => r.id },
+      { label: 'Motivo', key: 'motivo', bare: true, sort: 's.email_inactive_reason', text: (r) => r.motivo || '' },
+      { label: 'ID', key: 'id', bare: true, sort: 's.id', num: true, text: (r) => r.id },
     ] };
   }
   if (elenco === 'rifiuti') {
@@ -68,12 +68,12 @@ function list(req, { W, giorni, tipo }) {
       order: 'b.at DESC', params,
     }, cols: [
       { label: 'Data', key: 'data', sort: 'b.at', initial: 'desc', desc1: true, text: (r) => csvDate(r.at) },
-      { label: 'Email', key: 'email', sort: 'lower(b.email)', text: (r) => r.email },
+      { label: 'Email', key: 'email', bare: true, sort: 'lower(b.email)', text: (r) => r.email },
       { label: 'Tipo', key: 'tipo', sort: 'kind', text: (r) => KIND_LABEL[r.kind] || r.kind || '' },
       { label: 'Rifiuto', key: 'rifiuto', sort: 'rifiuto', text: (r) => r.rifiuto },
       { label: 'Email disattivata', key: 'disattivata', sort: 'disattivata', text: (r) => (r.disattivata ? 'Sì' : 'No') },
-      { label: 'Motivo', key: 'motivo', sort: 'b.reason', text: (r) => `${r.provider}: ${r.reason || ''}` },
-      { label: 'ID', key: 'id', sort: 'b.sub_id', num: true, text: (r) => r.sub_id },
+      { label: 'Motivo', key: 'motivo', bare: true, sort: 'b.reason', text: (r) => `${r.provider}: ${r.reason || ''}` },
+      { label: 'ID', key: 'id', bare: true, sort: 'b.sub_id', num: true, text: (r) => r.sub_id },
     ] };
   }
   if (elenco === 'mai-aperte') {
@@ -87,10 +87,10 @@ function list(req, { W, giorni, tipo }) {
         GROUP BY s.id HAVING count(*) >= 5 AND count(e.opened_at) = 0`,
       order: 'solo_quinte DESC, ricevute DESC', params,
     }, cols: [
-      { label: 'Email', key: 'email', sort: 'lower(s.email)', text: (r) => r.email },
+      { label: 'Email', key: 'email', bare: true, sort: 'lower(s.email)', text: (r) => r.email },
       { label: 'Ricevute in 60 giorni', key: 'ricevute', sort: 'ricevute', num: true, text: (r) => r.ricevute },
       { label: 'Solo classi di quinta', key: 'quinte', sort: 'solo_quinte', initial: 'desc', text: (r) => (r.solo_quinte ? 'Sì' : 'No') },
-      { label: 'ID', key: 'id', sort: 's.id', num: true, text: (r) => r.id },
+      { label: 'ID', key: 'id', bare: true, sort: 's.id', num: true, text: (r) => r.id },
     ] };
   }
   return { elenco, q, sql: {
@@ -100,8 +100,8 @@ function list(req, { W, giorni, tipo }) {
     order: 'e.sent_at DESC', params,
   }, cols: [
     { label: 'Inviata', key: 'inviata', sort: 'e.sent_at', initial: 'desc', desc1: true, text: (r) => csvDate(r.sent_at) },
-    { label: 'Utente', key: 'utente', sort: "lower(s.name || ' ' || s.surname)", text: (r) => r.utente },
-    { label: 'Email', key: 'email', sort: 'lower(coalesce(s.email, e.email))', text: (r) => r.email },
+    { label: 'Utente', key: 'utente', bare: true, sort: "lower(s.name || ' ' || s.surname)", text: (r) => r.utente },
+    { label: 'Email', key: 'email', bare: true, sort: 'lower(coalesce(s.email, e.email))', text: (r) => r.email },
     { label: 'Tipo', key: 'tipo', sort: 'e.kind', text: (r) => KIND_LABEL[r.kind] || r.kind },
     { label: 'Aperta', key: 'aperta', sort: 'e.opened_at', desc1: true, text: (r) => csvDate(r.opened_at) },
     { label: 'Con', key: 'con', sort: 'e.via', text: (r) => VIA_LABEL[r.via] || '' },

@@ -43,11 +43,11 @@ function list(req) {
 // Cells: views/pages/utenti/row.ejs, same order.
 const stato = (r) => (r.notifications < 0 ? 'Da confermare' : 'Attivo');
 const COLS = [
-  { label: 'ID', key: 'id', sort: 'id', initial: 'desc', num: true, text: (r) => r.id },
-  { label: 'Nome', key: 'nome', sort: "lower(name || ' ' || surname)", text: (r) => `${r.name} ${r.surname}` },
-  { label: 'Email', key: 'email', sort: 'lower(email)', text: (r) => r.email },
-  { label: 'Stato', key: 'stato', sort: 'notifications < 0', text: stato },
-  { label: 'Canali', key: 'canali', sort: 'notification_preferences', text: (r) => r.canali },
+  { label: 'ID', key: 'id', bare: true, sort: 'id', initial: 'desc', num: true, text: (r) => r.id },
+  { label: 'Nome', key: 'nome', bare: true, sort: "lower(name || ' ' || surname)", text: (r) => `${r.name} ${r.surname}` },
+  { label: 'Email', key: 'email', bare: true, sort: 'lower(email)', text: (r) => r.email },
+  { label: 'Stato', key: 'stato', bare: true, sort: 'notifications < 0', text: stato },
+  { label: 'Canali', key: 'canali', bare: true, sort: 'notification_preferences', text: (r) => r.canali },
   { label: 'Keyword', key: 'keyword', sort: "lower(array_to_string(tags, ', '))", text: (r) => r.keyword },
   { label: 'Notifiche', key: 'notifiche', sort: 'notifications', num: true, text: (r) => Math.max(0, r.notifications) },
   { label: 'Giornaliera', key: 'giornaliera', sort: 'notification_time', text: (r) => r.giornaliera || '' },

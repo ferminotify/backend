@@ -9,10 +9,10 @@ const ESITI = [['', 'Tutti'], ['error', 'Errori'], ['success', 'Riusciti'], ['in
 
 // Cells: views/pages/log/row.ejs, same order.
 const COLS = [
-  { label: 'Quando', key: 'quando', sort: 'timestamp', initial: 'desc', desc1: true, text: (r) => csvDate(r.timestamp) },
-  { label: 'Servizio', key: 'servizio', sort: 'servizio', text: (r) => r.servizio },
-  { label: 'Esito', key: 'esito', sort: 'type', text: (r) => r.type },
-  { label: 'Messaggio', key: 'messaggio', sort: 'message', text: (r) => r.message || '' },
+  { label: 'Quando', key: 'quando', bare: true, sort: 'timestamp', initial: 'desc', desc1: true, text: (r) => csvDate(r.timestamp) },
+  { label: 'Servizio', key: 'servizio', bare: true, sort: 'servizio', text: (r) => r.servizio },
+  { label: 'Esito', key: 'esito', bare: true, sort: 'type', text: (r) => r.type },
+  { label: 'Messaggio', key: 'messaggio', bare: true, sort: 'message', text: (r) => r.message || '' },
 ];
 
 function list(req, giorni) {
